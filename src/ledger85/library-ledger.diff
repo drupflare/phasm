@@ -1,0 +1,19 @@
+--- library.js
++++ library.js
+@@ -20,7 +20,16 @@
+ // object. For convenience, the short name appears here. Note that if you add a
+ // new function with an '_', it will not be found.
+ 
++// ledger85: the host half of the allocation ledger in dlmalloc.c; a no-op until Module.cfwLedger is set
+ addToLibrary({
++  cfw_ledger__sig: 'viiii',
++  cfw_ledger: (kind, addr, requested, usable) => {
++    var f = Module['cfwLedger'];
++    if (f) f(kind, addr, requested, usable);
++  },
++});
++
++addToLibrary({
+   // JS aliases for native stack manipulation functions and tempret handling
+   $stackSave__deps: ['emscripten_stack_get_current'],
+   $stackSave: () => _emscripten_stack_get_current(),

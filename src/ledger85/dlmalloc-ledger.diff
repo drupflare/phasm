@@ -1,0 +1,211 @@
+--- dlmalloc.c
++++ dlmalloc.c
+@@ -3876,7 +3876,22 @@
+ #define unlink_chunk(M, P, S) \
+ if (is_small(S)) unlink_small_chunk(M, P, S) \
+ else { tchunkptr TP = (tchunkptr)(P); unlink_large_chunk(M, TP); }
++
++
++/* ledger85: allocation events go to the host through one import and never touch linear memory */
++#define CFW_EV_ALLOC 1
++#define CFW_EV_FREE 2
++#define CFW_EV_REALLOC_OUT 3
++#define CFW_EV_REALLOC_IN 4
++#define CFW_EV_ALLOC_ALIGNED 5
++#define CFW_EV_CALLOC 6
++#define CFW_EV_UNSUPPORTED 9
++
++__attribute__((import_module("env"), import_name("cfw_ledger")))
++void cfw_ledger(int kind, void* addr, size_t requested, size_t usable);
+ 
++static void* cfw_dlmalloc_impl(size_t bytes);
++static void cfw_dlfree_impl(void* mem);
+ 
+ /* Relays to internal calls to malloc/free from realloc, memalign etc */
+ 
+@@ -3890,8 +3905,8 @@
+ #define internal_free(m, mem)\
+ if (m == gm) dlfree(mem); else mspace_free(m,mem);
+ #else /* MSPACES */
+-#define internal_malloc(m, b) dlmalloc(b)
+-#define internal_free(m, mem) dlfree(mem)
++#define internal_malloc(m, b) cfw_dlmalloc_impl(b)
++#define internal_free(m, mem) cfw_dlfree_impl(mem)
+ #endif /* MSPACES */
+ #endif /* ONLY_MSPACES */
+ 
+@@ -4629,7 +4644,7 @@
+ 
+ #if !ONLY_MSPACES
+ 
+-void* dlmalloc(size_t bytes) {
++static void* cfw_dlmalloc_impl(size_t bytes) {
+     /*
+      Basic algorithm:
+      If a small request (< 256 bytes minus per-chunk overhead):
+@@ -4769,9 +4784,16 @@
+     return 0;
+ }
+ 
++void* dlmalloc(size_t bytes) {
++    void* mem = cfw_dlmalloc_impl(bytes);
++    if (mem != 0)
++        cfw_ledger(CFW_EV_ALLOC, mem, bytes, dlmalloc_usable_size(mem));
++    return mem;
++}
++
+ /* ---------------------------- free --------------------------- */
+ 
+-void dlfree(void* mem) {
++static void cfw_dlfree_impl(void* mem) {
+     /*
+      Consolidate freed chunks with preceeding or succeeding bordering
+      free chunks, if they exist, and then place in a bin.  Intermixed
+@@ -4884,6 +4906,14 @@
+ #endif /* FOOTERS */
+ }
+ 
++void dlfree(void* mem) {
++    if (mem != 0) {
++        size_t usable = dlmalloc_usable_size(mem);
++        cfw_dlfree_impl(mem);
++        cfw_ledger(CFW_EV_FREE, mem, 0, usable);
++    }
++}
++
+ void* dlcalloc(size_t n_elements, size_t elem_size) {
+     void* mem;
+     size_t req = 0;
+@@ -4893,9 +4923,11 @@
+             (req / n_elements != elem_size))
+             req = MAX_SIZE_T; /* force downstream failure on overflow */
+     }
+-    mem = dlmalloc(req);
++    mem = cfw_dlmalloc_impl(req);
+     if (mem != 0 && calloc_must_clear(mem2chunk(mem)))
+         memset(mem, 0, req);
++    if (mem != 0)
++        cfw_ledger(CFW_EV_CALLOC, mem, req, dlmalloc_usable_size(mem));
+     return mem;
+ }
+ 
+@@ -5278,7 +5310,7 @@
+ 
+ #if !ONLY_MSPACES
+ 
+-void* dlrealloc(void* oldmem, size_t bytes) {
++static void* cfw_dlrealloc_impl(void* oldmem, size_t bytes) {
+     void* mem = 0;
+     if (oldmem == 0) {
+         mem = dlmalloc(bytes);
+@@ -5327,7 +5359,17 @@
+     return mem;
+ }
+ 
+-void* dlrealloc_in_place(void* oldmem, size_t bytes) {
++void* dlrealloc(void* oldmem, size_t bytes) {
++    size_t before = oldmem != 0 ? dlmalloc_usable_size(oldmem) : 0;
++    void* mem = cfw_dlrealloc_impl(oldmem, bytes);
++    if (oldmem != 0 && mem != 0) {
++        cfw_ledger(CFW_EV_REALLOC_OUT, oldmem, 0, before);
++        cfw_ledger(CFW_EV_REALLOC_IN, mem, bytes, dlmalloc_usable_size(mem));
++    }
++    return mem;
++}
++
++static void* cfw_dlrealloc_in_place_impl(void* oldmem, size_t bytes) {
+     void* mem = 0;
+     if (oldmem != 0) {
+         if (bytes >= MAX_REQUEST) {
+@@ -5362,11 +5404,25 @@
+     return mem;
+ }
+ 
++void* dlrealloc_in_place(void* oldmem, size_t bytes) {
++    size_t before = oldmem != 0 ? dlmalloc_usable_size(oldmem) : 0;
++    void* mem = cfw_dlrealloc_in_place_impl(oldmem, bytes);
++    if (oldmem != 0 && mem != 0) {
++        cfw_ledger(CFW_EV_REALLOC_OUT, oldmem, 0, before);
++        cfw_ledger(CFW_EV_REALLOC_IN, mem, bytes, dlmalloc_usable_size(mem));
++    }
++    return mem;
++}
++
+ void* dlmemalign(size_t alignment, size_t bytes) {
++    void* mem;
+     if (alignment <= MALLOC_ALIGNMENT) {
+         return dlmalloc(bytes);
+     }
+-    return internal_memalign(gm, alignment, bytes);
++    mem = internal_memalign(gm, alignment, bytes);
++    if (mem != 0)
++        cfw_ledger(CFW_EV_ALLOC_ALIGNED, mem, bytes, dlmalloc_usable_size(mem));
++    return mem;
+ }
+ 
+ int dlposix_memalign(void** pp, size_t alignment, size_t bytes) {
+@@ -5382,6 +5438,8 @@
+             if (alignment <  MIN_CHUNK_SIZE)
+                 alignment = MIN_CHUNK_SIZE;
+             mem = internal_memalign(gm, alignment, bytes);
++            if (mem != 0)
++                cfw_ledger(CFW_EV_ALLOC_ALIGNED, mem, bytes, dlmalloc_usable_size(mem));
+         }
+     }
+     if (mem == 0)
+@@ -5409,15 +5467,18 @@
+ void** dlindependent_calloc(size_t n_elements, size_t elem_size,
+                             void* chunks[]) {
+     size_t sz = elem_size; /* serves as 1-element array */
++    cfw_ledger(CFW_EV_UNSUPPORTED, 0, n_elements, 1);
+     return ialloc(gm, n_elements, &sz, 3, chunks);
+ }
+ 
+ void** dlindependent_comalloc(size_t n_elements, size_t sizes[],
+                               void* chunks[]) {
++    cfw_ledger(CFW_EV_UNSUPPORTED, 0, n_elements, 2);
+     return ialloc(gm, n_elements, sizes, 0, chunks);
+ }
+ 
+ size_t dlbulk_free(void* array[], size_t nelem) {
++    cfw_ledger(CFW_EV_UNSUPPORTED, 0, nelem, 3);
+     return internal_bulk_free(gm, array, nelem);
+ }
+ 
+@@ -6088,6 +6149,36 @@
+ extern __typeof(memalign) emscripten_builtin_memalign __attribute__((alias("dlmemalign")));
+ #endif
+ 
++/* ledger85: layout facts the host reads at snapshot time; no statics, nothing allocated */
++#if defined(__EMSCRIPTEN__) && !ONLY_MSPACES
++#include <emscripten/stack.h>
++extern unsigned char __heap_base;
++extern unsigned char __data_end;
++
++__attribute__((used))
++size_t cfw_layout(int which) {
++    switch (which) {
++    case 0: return (size_t)&__heap_base;
++    case 1: return (size_t)sbrk(0);
++    case 2: return (size_t)emscripten_stack_get_end();
++    case 3: return (size_t)emscripten_stack_get_base();
++    case 4: return (size_t)emscripten_stack_get_current();
++    case 5: return (size_t)&_gm_;
++    case 6: return (size_t)MALLOC_ALIGNMENT;
++    case 7: return (size_t)&__data_end;
++    case 8: return offsetof(struct malloc_state, top);
++    case 9: return offsetof(struct malloc_state, topsize);
++    case 10: return offsetof(struct malloc_state, least_addr);
++    case 11: return offsetof(struct malloc_state, seg);
++    case 12: return sizeof(struct malloc_state);
++    case 13: return (size_t)MIN_CHUNK_SIZE;
++    case 14: return (size_t)CHUNK_OVERHEAD;
++    case 15: return (size_t)TWO_SIZE_T_SIZES;
++    default: return (size_t)-1;
++    }
++}
++#endif
++
+ /* -------------------- Alternative MORECORE functions ------------------- */
+ 
+ /*
