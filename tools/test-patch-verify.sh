@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Drives patch-vm-interrupt.sh through apply, --verify and --revert over a synthetic tree, then
-# does the same for patch-pib-run.sh over a synthetic source/pib/pib.c.
+# does the same for patch-pib-run.sh over a synthetic source/pib/pib.c and for
+# patch-dlmalloc-layout.sh over a synthetic dlmalloc.c.
 #
 # The real target is
 # `third_party/php8.5-src/Zend/zend_execute.c`, which arrives from a `make patched` clone that
@@ -341,6 +342,93 @@ ok "pib: the refused apply left the file untouched" \
 expect_exit 1 "pib: --verify refuses the drifted file" bash "$PIB_SCRIPT" "$PIB_TREE" --verify
 
 expect_exit 1 "pib: a missing pib.c is refused" bash "$PIB_SCRIPT" "$PIB_TREE/nowhere" --verify
+# #endregion
+
+# #region patch-dlmalloc-layout.sh
+# the real target is emscripten's dlmalloc.c from the builder image. The fixture keeps the anchor in
+# its real shape: the alias block's #endif, a blank line and the MORECORE heading
+LAY_SCRIPT="$HERE/src/patch-dlmalloc-layout.sh"
+LAY_DIR="$TREE/layout"
+mkdir -p "$LAY_DIR"
+LAY_FIXTURE="$LAY_DIR/dlmalloc.c"
+
+write_layout_fixture() {
+	cat > "$LAY_FIXTURE" << 'EOF'
+#if defined(__EMSCRIPTEN__) && !ONLY_MSPACES
+extern __typeof(malloc) emscripten_builtin_malloc __attribute__((alias("dlmalloc")));
+#endif
+
+/* -------------------- Alternative MORECORE functions ------------------- */
+
+/*
+ Guidelines for creating a custom version of MORECORE:
+*/
+EOF
+}
+
+echo
+echo "patch-dlmalloc-layout.sh: apply / --verify / --revert"
+
+write_layout_fixture
+LAY_BEFORE="$(sum_of "$LAY_FIXTURE")"
+expect_exit 1 "layout: --verify refuses an unpatched file" bash "$LAY_SCRIPT" "$LAY_DIR" --verify
+expect_exit 0 "layout: --revert on an unpatched file is a no-op, not an error" \
+	bash "$LAY_SCRIPT" "$LAY_DIR" --revert
+ok "layout: the no-op revert changed nothing" \
+	"$([ "$LAY_BEFORE" = "$(sum_of "$LAY_FIXTURE")" ] && echo 0 || echo 1)"
+
+expect_exit 0 "layout: apply patches the file" bash "$LAY_SCRIPT" "$LAY_DIR"
+expect_exit 0 "layout: --verify accepts the patched file" bash "$LAY_SCRIPT" "$LAY_DIR" --verify
+ok "layout: the accessor is defined once" \
+	"$([ "$(grep -cF 'size_t cfw_layout(int which) {' "$LAY_FIXTURE")" = "1" ] && echo 0 || echo 1)"
+ok "layout: all sixteen fields are present" \
+	"$([ "$(grep -cE '^    case [0-9]+: return ' "$LAY_FIXTURE")" = "16" ] && echo 0 || echo 1)"
+ok "layout: the accessor sits before the MORECORE heading" \
+	"$([ "$(grep -nF 'size_t cfw_layout' "$LAY_FIXTURE" | cut -d: -f1)" -lt "$(grep -nF 'Alternative MORECORE' "$LAY_FIXTURE" | cut -d: -f1)" ] && echo 0 || echo 1)"
+ok "layout: nothing of the ledger is added" \
+	"$(grep -qF 'cfw_ledger' "$LAY_FIXTURE" && echo 1 || echo 0)"
+LAY_PATCHED="$(sum_of "$LAY_FIXTURE")"
+expect_exit 0 "layout: a second apply is a no-op" bash "$LAY_SCRIPT" "$LAY_DIR"
+ok "layout: the second apply changed nothing" \
+	"$([ "$LAY_PATCHED" = "$(sum_of "$LAY_FIXTURE")" ] && echo 0 || echo 1)"
+
+# two fields swapped is a layout the host would misread, which a presence check alone would accept
+perl -0pi -e 's{(    case 8: [^\n]*\n)(    case 9: [^\n]*\n)}{$2$1}' "$LAY_FIXTURE"
+expect_exit 1 "layout: --verify catches fields out of order" bash "$LAY_SCRIPT" "$LAY_DIR" --verify
+
+write_layout_fixture
+bash "$LAY_SCRIPT" "$LAY_DIR" > /dev/null
+perl -0pi -e 's{    case 12: [^\n]*\n}{}' "$LAY_FIXTURE"
+expect_exit 1 "layout: --verify catches a missing field" bash "$LAY_SCRIPT" "$LAY_DIR" --verify
+
+write_layout_fixture
+bash "$LAY_SCRIPT" "$LAY_DIR" > /dev/null
+perl -0pi -e 's{__attribute__\(\(used\)\)\n}{}' "$LAY_FIXTURE"
+expect_exit 1 "layout: --verify catches an accessor LTO could drop" bash "$LAY_SCRIPT" "$LAY_DIR" --verify
+
+write_layout_fixture
+bash "$LAY_SCRIPT" "$LAY_DIR" > /dev/null
+printf 'void cfw_ledger(int kind);\n' >> "$LAY_FIXTURE"
+expect_exit 1 "layout: --verify refuses a file that also carries the ledger" \
+	bash "$LAY_SCRIPT" "$LAY_DIR" --verify
+
+write_layout_fixture
+bash "$LAY_SCRIPT" "$LAY_DIR" > /dev/null
+expect_exit 0 "layout: --revert unpatches a patched file" bash "$LAY_SCRIPT" "$LAY_DIR" --revert
+ok "layout: no cfw_layout residue is left" \
+	"$(grep -q 'cfw_layout' "$LAY_FIXTURE" && echo 1 || echo 0)"
+ok "layout: the reverted file is byte-identical to the original" \
+	"$([ "$LAY_BEFORE" = "$(sum_of "$LAY_FIXTURE")" ] && echo 0 || echo 1)"
+expect_exit 1 "layout: --verify refuses the reverted file again" bash "$LAY_SCRIPT" "$LAY_DIR" --verify
+
+# the heading moved upstream: apply must refuse and leave the file as it found it
+perl -pi -e 's{Alternative MORECORE functions}{Alternative sbrk functions}' "$LAY_FIXTURE"
+LAY_DRIFTED="$(sum_of "$LAY_FIXTURE")"
+expect_exit 1 "layout: apply refuses when the anchor drifts" bash "$LAY_SCRIPT" "$LAY_DIR"
+ok "layout: the refused apply left the file untouched" \
+	"$([ "$LAY_DRIFTED" = "$(sum_of "$LAY_FIXTURE")" ] && echo 0 || echo 1)"
+
+expect_exit 1 "layout: a missing dlmalloc.c is refused" bash "$LAY_SCRIPT" "$LAY_DIR/nowhere" --verify
 # #endregion
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"

@@ -44,6 +44,7 @@ derive() {
 		link="$link -sMALLOC=emmalloc"
 	}
 	grep -q 'IMPORTED_MEMORY=1' "$rc" && link="$link -sIMPORTED_MEMORY=1"
+	grep -q '^CFW_LAYOUT=1' "$rc" && link="$link -Wl,--export=cfw_layout"
 	[ -n "$compile" ] && derived="EXTRA_CFLAGS='${compile# }'"
 	[ -n "$link" ] && derived="$derived EXTRA_FLAGS='${link# }'"
 	printf '%s' "${derived# }"
