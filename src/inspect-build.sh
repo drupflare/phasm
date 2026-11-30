@@ -21,13 +21,13 @@
 # into the binary, which is the technique src/rc/control.rc documents.
 #
 # usage:
-#   src/inspect-build.sh <build-dir> [--expect-static] [--expect-jspi] [--expect-slice] [--expect-no-opcache] [--expect-tailcall]
+#   src/inspect-build.sh <build-dir> [--expect-static] [--expect-jspi] [--expect-slice] [--expect-no-opcache] [--expect-tailcall] [--expect-layout|--expect-no-layout]
 #
 # The --expect flags turn the report into a gate: each one that does not hold is
 # printed as FAIL and the script exits 1.
 set -euo pipefail
 
-DIR="${1:?usage: inspect-build.sh <build-dir> [--expect-static] [--expect-jspi] [--expect-slice] [--expect-no-opcache] [--expect-tailcall]}"
+DIR="${1:?usage: inspect-build.sh <build-dir> [--expect-static] [--expect-jspi] [--expect-slice] [--expect-no-opcache] [--expect-tailcall] [--expect-layout|--expect-no-layout]}"
 shift || true
 
 EXPECT_STATIC=0
@@ -35,6 +35,8 @@ EXPECT_JSPI=0
 EXPECT_SLICE=0
 EXPECT_NO_OPCACHE=0
 EXPECT_TAILCALL=0
+EXPECT_LAYOUT=0
+EXPECT_NO_LAYOUT=0
 EXPECT_RC=""
 for arg in "$@"; do
 	case "$arg" in
@@ -43,6 +45,8 @@ for arg in "$@"; do
 		--expect-slice) EXPECT_SLICE=1 ;;
 		--expect-no-opcache) EXPECT_NO_OPCACHE=1 ;;
 		--expect-tailcall) EXPECT_TAILCALL=1 ;;
+		--expect-layout) EXPECT_LAYOUT=1 ;;
+		--expect-no-layout) EXPECT_NO_LAYOUT=1 ;;
 		--expect-rc=*) EXPECT_RC="${arg#--expect-rc=}" ;;
 		*)
 			echo "unknown option: $arg"
@@ -116,6 +120,9 @@ for export in arm mask stat raise; do
 	fi
 done
 
+HAS_LAYOUT=0
+has_in_glue '_cfw_layout' && HAS_LAYOUT=1
+
 # dumped to a file first, deliberately. `strings ... | grep -m1` makes grep exit on
 # the first match, strings then dies of SIGPIPE, and under `pipefail` that turns a
 # successful match into a failed pipeline -- nondeterministically, depending on where
@@ -155,6 +162,7 @@ echo "statically linked: $([ "$IS_STATIC" = 1 ] && echo yes || echo 'NO -- dylin
 echo "jspi:             $([ "$HAS_JSPI" = 1 ] && echo yes || echo no)"
 echo "opcache:          $([ "$HAS_OPCACHE" = 1 ] && echo yes || echo 'no -- not registered')"
 echo "slice exports:    ${SLICE_EXPORTS:-none}"
+echo "layout export:    $([ "$HAS_LAYOUT" = 1 ] && echo yes || echo no)"
 echo "return_call:      $TAILCALLS total, $TAILCALLS_INDIRECT indirect  (unknown = no wasm-objdump)"
 echo "php version:      ${PHP_VERSION:-unknown}"
 echo "configure tail:  ${EXTENSIONS:- (not recovered)}"
@@ -179,6 +187,15 @@ if [ "$EXPECT_JSPI" = 1 ] && [ "$HAS_JSPI" != 1 ]; then
 fi
 if [ "$EXPECT_SLICE" = 1 ] && [ -z "$SLICE_EXPORTS" ]; then
 	echo "FAIL: expected the slice exports, but the glue has no _zend_wasm_slice_* -- patch-vm-interrupt.sh did not reach the binary"
+	FAILED=1
+fi
+# patch-dlmalloc-layout.sh --verify reads the staged source, so only the glue says the export linked
+if [ "$EXPECT_LAYOUT" = 1 ] && [ "$HAS_LAYOUT" != 1 ]; then
+	echo "FAIL: expected cfw_layout, but the glue has no _cfw_layout -- the staged dlmalloc.c did not reach the link"
+	FAILED=1
+fi
+if [ "$EXPECT_NO_LAYOUT" = 1 ] && [ "$HAS_LAYOUT" != 0 ]; then
+	echo "FAIL: expected no cfw_layout, but the glue exports it -- an unpatched control would not be one"
 	FAILED=1
 fi
 # patch-drop-opcache.sh --verify reads config.m4, so it proves the SOURCE was edited

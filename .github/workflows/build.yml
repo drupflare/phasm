@@ -394,6 +394,17 @@ jobs:
           # variant silently compiled without them; build-variant.sh owns that now
           JOBS="$(nproc)" bash src/build-variant.sh "${{ matrix.variant }}" "$PHP_WASM_DIR"
 
+      - name: Verify the Layout Accessor Was Staged
+        run: |
+          if grep -q '^CFW_LAYOUT=1' "$RC"; then
+            bash src/patch-dlmalloc-layout.sh "$PHP_WASM_DIR/.cfw-layout" --verify
+          elif [ -e "$PHP_WASM_DIR/.cfw-layout" ]; then
+            echo "::error::a layout dlmalloc.c was staged but this variant asked for none" >&2
+            exit 1
+          else
+            echo "rc does not set CFW_LAYOUT, nothing was staged"
+          fi
+
       - name: Report Whether the Kernel Killed the Link
         if: failure()
         run: |
@@ -446,6 +457,11 @@ jobs:
           fi
           if grep -qE '^DROP_OPCACHE=1' "$RC"; then
             ARGS+=(--expect-no-opcache)
+          fi
+          if grep -q '^CFW_LAYOUT=1' "$RC"; then
+            ARGS+=(--expect-layout)
+          else
+            ARGS+=(--expect-no-layout)
           fi
           if grep -q 'TAIL_CALL=1' "$RC"; then
             sudo apt-get update -qq && sudo apt-get install -y -qq wabt

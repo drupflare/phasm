@@ -139,6 +139,8 @@ grep -q 'INSTANCE_SIGNAL=1' "$RC" && {
 	}
 	LINK_FLAGS="$LINK_FLAGS -Wl,--export=__instance_signal"
 }
+# cfw_layout lives in dlmalloc.c, which is staged and mounted below; the export only links once it exists
+grep -q '^CFW_LAYOUT=1' "$RC" && LINK_FLAGS="$LINK_FLAGS -Wl,--export=cfw_layout"
 if [ -n "$COMPILE_FLAGS" ] || [ -n "$LINK_FLAGS" ]; then
 	# each value is QUOTED as one argument: an arm passing two compile flags produces
 	# `EXTRA_CFLAGS=-DX=1 -mbulk-memory`, and unquoted that hands make `-mbulk-memory` as an
@@ -225,6 +227,15 @@ elif bash "$ROOT/src/patch-pib-run.sh" "$SRC" --verify > /dev/null 2>&1; then
 	echo "source/pib/pib.c in $SRC is patched and $RC has no PIB_RUN_EXIT line"
 	echo "use a fresh php-wasm checkout, or run src/patch-pib-run.sh $SRC --revert first"
 	exit 1
+fi
+
+# The layout accessor patches emscripten's dlmalloc.c inside the builder image, so it is staged beside
+# the checkout and mounted over the builder's copy through a second compose file. Link-only: no php
+# object changes, so the ABI stamp stays as it is.
+if grep -q '^CFW_LAYOUT=1' "$RC"; then
+	COMPOSE_FILE="$(bash "$ROOT/src/stage-dlmalloc-layout.sh" "$SRC")"
+	export COMPOSE_FILE
+	echo "mounting the layout dlmalloc.c through $COMPOSE_FILE"
 fi
 
 # The park extension, installed into php-src before configure. Copied INSIDE a container for the
