@@ -25,11 +25,17 @@ MODE="${2:-apply}"
 	exit 1
 }
 
-CONFIGS=("$SRC"/third_party/php*-src/ext/pcre/config0.m4 "$SRC"/third_party/php*-src/ext/pcre/config.m4)
+# the checkout holds one php-src per series (CI has 8.3 and 8.5), so the tree is chosen by PHP_VERSION
+PHP_VERSION="${PHP_VERSION:?set PHP_VERSION to the rc series, e.g. 8.5}"
+PHP_TREE="$SRC/third_party/php${PHP_VERSION}-src"
+[ -d "$PHP_TREE" ] || {
+	echo "no php-src for PHP $PHP_VERSION at $PHP_TREE"
+	exit 1
+}
 FOUND=()
-for c in "${CONFIGS[@]}"; do [ -f "$c" ] && FOUND+=("$c"); done
+for c in "$PHP_TREE"/ext/pcre/config0.m4 "$PHP_TREE"/ext/pcre/config.m4; do [ -f "$c" ] && FOUND+=("$c"); done
 [ "${#FOUND[@]}" -eq 1 ] || {
-	echo "expected one ext/pcre config under $SRC/third_party, found ${#FOUND[@]}"
+	echo "expected one ext/pcre config under $PHP_TREE, found ${#FOUND[@]}"
 	exit 1
 }
 CONFIG="${FOUND[0]}"
