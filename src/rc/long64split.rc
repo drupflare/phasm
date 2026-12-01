@@ -1,0 +1,159 @@
+# control85.rc with 64-bit zend_long on 32-bit pointers, and nothing else changed.
+#
+# It answers ONE question wasm64 cannot: what does PHP_INT_SIZE=8 cost when the
+# POINTERS stay 4 bytes. wasm64 buys the same integer width and pays for it in
+# every pointer too -- Bucket 24->32, zend_string 20->32, HashTable 44->56,
+# zend_object 48->56, for a measured +16.2% blended and 5.00 MiB of margin
+# against the 128 MiB isolate. This arm should grow only the hash-bearing
+# structs. How much less is the whole decision and nobody has measured it.
+#
+# DO NOT restate the old pitch that this is "nearly free because zval is 16 on
+# both targets". zval does stay 16, and Bucket still goes 24 -> 32: zend_ulong
+# is typedef'd from zend_long and both Bucket and zend_string carry a
+# zend_ulong h, so widening either the hash or the pointer alone produces 32.
+# Modelled with a real compiler before this file existed.
+#
+# THE FLAG IS A COMPILE FLAG AND NOTHING ELSE. Zend/zend_long.h is the sole
+# authority: it sets ZEND_ENABLE_ZVAL_LONG64 from compiler predefines
+# (__x86_64__, __LP64__, _LP64, _WIN64) and DERIVES SIZEOF_ZEND_LONG from it.
+# Neither configure.ac nor Zend/Zend.m4 mentions either macro, so there is no
+# generated header to patch. On wasm32 none of those predefines is set, so the
+# guard does not fire and a -D on the command line stands.
+#
+# Makefile:209 clears EXTRA_CFLAGS after this file is included, so the flag
+# cannot live here; src/build-variant.sh greps for the marker below and
+# passes -DZEND_ENABLE_ZVAL_LONG64=1 as a make command-line variable.
+#
+# Score it with worker/scripts/measure/growth-ladder.ts on the AUTHENTICATED
+# render. A plain render reads 96.00 MiB on every arm and answers nothing.
+
+# ZEND_LONG64=1
+
+PHP_VERSION=8.5
+
+MAIN_MODULE=0
+ASYNCIFY=0
+OPTIMIZE=2
+INITIAL_MEMORY=96MB
+
+WITH_VRZNO=1
+WITH_LIBXML=static
+WITH_DOM=static
+WITH_SIMPLEXML=static
+WITH_XML=static
+WITH_YAML=static
+WITH_ZLIB=static
+
+WITH_CTYPE=1
+WITH_FILTER=1
+WITH_SESSION=1
+WITH_TOKENIZER=1
+
+WITH_BCMATH=0
+WITH_CALENDAR=0
+WITH_EXIF=0
+
+WITH_ICONV=0
+# 0 ON PURPOSE and mbstring is still IN; see the CONFIGURE_FLAGS line at the bottom.
+# WITH_MBSTRING=static emits `--with-mbstring`, and ext/mbstring/config.m4 declares
+# PHP_ARG_ENABLE([mbstring]) with no --with- form, so autoconf silently ignores it. Every earlier
+# build reported mbstring absent with WITH_MBSTRING=static set.
+WITH_MBSTRING=0
+WITH_ONIGURUMA=0
+WITH_SQLITE=0
+WITH_GD=0
+WITH_LIBPNG=0
+WITH_LIBJPEG=0
+WITH_FREETYPE=0
+WITH_LIBWEBP=0
+WITH_LIBZIP=0
+WITH_PHAR=0
+WITH_XMLREADER=0
+WITH_XMLWRITER=0
+WITH_INTL=0
+WITH_TIDY=0
+WITH_SDL=0
+WITH_OPENSSL=0
+WITH_PDO_PGLITE=0
+WITH_PDO_CFD1=0
+WITH_WAITLINE=0
+
+# opcache is compiled in; file_cache_only is set at runtime from the worker ini
+CONFIGURE_FLAGS+= --enable-opcache
+
+# THE REAL mbstring. Its last refusal died on a measured +2 ms of edge startup (n=4 interleaved cold
+# compiles); bundle and speed were already dead. What it closes: 10 core-reachable parity
+# divergences, all mb_convert_encoding against legacy charsets, and ext-mbstring moves from
+# POLYFILLED_PLATFORM to NATIVE_PLATFORM so contrib requirements stop degrading to unverifiable.
+# --disable-mbregex keeps oniguruma out: mb_substr / mb_strtolower / mb_strlen need libmbfl, which is
+# bundled in ext/mbstring, and Drupal core calls no mb_ereg_* function.
+CONFIGURE_FLAGS+= --enable-mbstring --disable-mbregex
+
+# The park. src/ext/cfwpark is installed into php-src by src/build-variant.sh before configure runs.
+CONFIGURE_FLAGS+= --enable-cfwpark
+
+# A growable table and an exported stack pointer, which together let a -sSIDE_MODULE extension link
+# into this binary at request time with no code generation anywhere.
+#
+# MEASURED, NOT INFERRED, and it inverts what this file used to assume. `build-static.sh`'s header
+# says a dynamic build "cannot load .so extensions in Workers at all", so every extension must be
+# compiled in. That is true of MAIN_MODULE=1, which leaves JS-library symbols undefined in the GOT
+# and reaches `convertJsFunctionToWasm` -- a runtime module build, refused by the codegen ban with
+# `Wasm code generation disallowed by embedder`. It is FALSE of this arm. ext/calendar as a
+# 19,075-byte side module linked and ran in a workerd isolate where `new WebAssembly.Module` and
+# `new Function` were both confirmed refused in the same request: `extension_loaded("calendar")`
+# true, `cal_days_in_month(CAL_GREGORIAN,8,2003)` 31.
+#
+# MAIN_MODULE is not needed for it and costs more than it returns: MM=1 is +13.62% and does not run,
+# MM=2 is +0.33% and buys only the removal of four libc shims (time, localtime_r, strlen, mktime),
+# which a bundled wasm libc side module removes anyway. This arm is the shipping shape plus two
+# bytes.
+#
+# Both flags are LINK-ONLY. The table is the one the loader grows to place a library's element
+# segment, and `__stack_pointer` is one of the five globals a side module imports -- emcc stops
+# exporting it by default and the loader cannot place a module without it. Neither changes how any
+# object addresses memory, so no compile flag is involved.
+#
+# THE COST IS THE EXPORTED POINTER, NOT THE TABLE. Measured in the worker's abi-speed harness,
+# interleaved n=9 on this build: exporting `__stack_pointer` is +8.3% blended (+13.6% on usercall),
+# because an exported mutable global stops the linker proving it module-private. The growable table
+# alone reads -0.2%. Importing the pointer instead (src/import-stack-pointer.mjs) is +3.4% blended
+# against an A/A of 1.000x, so this arm imports it.
+#
+# The side-module run above was on the EXPORT arm. The import arm is verified for PHP itself (the
+# harness cases) and not yet for linking a side module; run one before a release depends on it.
+#
+# THIS ARM DOES NOT IMPORT IT, and neither did the 8.5.2 binary it replaced (0 global imports in
+# both). The import arm passes the park specs on 8.5.12 once cfwpark pins the chain root's return
+# slot, so the import is not what trapped them. build-variant.sh matches the marker below as a
+# plain substring, so a comment naming it turns the arm on: restore it as the bare marker line to
+# build the import arm again.
+#
+# STACK_POINTER import: off
+
+# optional variant: -Os on the bundled pcre2 cflags (src/patch-pcre-os.sh). Measured 2026-12-01 on
+# paisley against a same-tree unmodified long64: regex bench -26%, CPU bench -5%, default tier-up
+# peak unchanged (44.75 MiB), --liftoff-only tier-up peak +2.87 MiB (13.04 -> 15.91 MiB).
+PCRE_OS=1
+
+# pib_run clears an exit and runs its shutdown functions and output callbacks, so the instance
+# answers the next run. src/build-variant.sh applies src/patch-pib-run.sh at this marker and
+# verifies it before the build starts. Linked and checked 2026-11-17 against the worker's
+# tests/node/exit-lifecycle.spec.ts as `long64.pibfix-1`, which was this file plus this line.
+PIB_RUN_EXIT=1
+
+# The VM poll reads __instance_signal, which the host writes through the instance exports. Plain
+# substring match in build-variant.sh, so the bare line is the only place the key may appear.
+INSTANCE_SIGNAL=1
+
+# build.yml applies patch-vm-interrupt.sh when this is set, as it does for DROP_OPCACHE.
+VM_INTERRUPT=1
+
+# exports cfw_layout(which), the allocator layout facts folio's extent restore reads. Anchored
+# match in build-variant.sh, which stages src/patch-dlmalloc-layout.sh's dlmalloc.c at this marker.
+CFW_LAYOUT=1
+
+# 8 MiB reaches the same PHP recursion depth as the old stack; the guard turns an overflow into a
+# clean trap where it would have written past the stack's end
+STACK_SIZE=8MB
+STACK_GUARD=1
