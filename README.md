@@ -82,8 +82,10 @@ configuration, not a diff, because the php-wasm
 silently ignored once that stamp exists**, so matching the tree's own `config.nice` is
 mandatory rather than cosmetic.
 
-**`long64` is the variant that ships.** It is `control85` plus a single compile flag,
-`-DZEND_ENABLE_ZVAL_LONG64=1`, which gives `PHP_INT_SIZE` 8 on wasm32 pointers. `Zend/zend_long.h`
+**`long64` is the variant that ships.** It is `control85` plus a compile flag,
+`-DZEND_ENABLE_ZVAL_LONG64=1`, which gives `PHP_INT_SIZE` 8 on wasm32 pointers, and `-Os` on the
+bundled pcre2 (`PCRE_OS=1`, `src/patch-pcre-os.sh`), which ran the regex bench about 26% faster and
+left the module 1.2% smaller. `Zend/zend_long.h`
 sets that macro from compiler predefines and derives `SIZEOF_ZEND_LONG` from it, so no generated
 header is patched and no configure variable is involved; on wasm32 none of those predefines fires,
 which is why a `-D` on the command line stands. `Makefile:209` clears `EXTRA_CFLAGS` after the rc is

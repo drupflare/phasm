@@ -131,6 +131,11 @@ CONFIGURE_FLAGS+= --enable-cfwpark
 #
 # STACK_POINTER import: off
 
+# -Os on the bundled pcre2 cflags (src/patch-pcre-os.sh). Measured 2026-12-01 on paisley against a
+# same-tree unmodified long64: regex bench -26%, CPU bench -5%, module 1.2% smaller, default tier-up
+# peak unchanged (44.75 MiB), --liftoff-only tier-up peak +2.87 MiB (13.04 -> 15.91 MiB).
+PCRE_OS=1
+
 # pib_run clears an exit and runs its shutdown functions and output callbacks, so the instance
 # answers the next run. src/build-variant.sh applies src/patch-pib-run.sh at this marker and
 # verifies it before the build starts. Linked and checked 2026-11-17 against the worker's
