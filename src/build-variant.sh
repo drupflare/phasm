@@ -314,6 +314,16 @@ elif bash "$ROOT/src/patch-pcre-os.sh" "$SRC" --verify > /dev/null 2>&1; then
 	exit 1
 fi
 
+# Per-object -Os through php.mk, marker-gated like PCRE_OS. The groups are the words after SPLIT_OS=.
+read -r -a SPLIT_GROUPS <<< "$(sed -n 's/^SPLIT_OS=//p' "$RC")" || true
+if [ "${#SPLIT_GROUPS[@]}" -gt 0 ]; then
+	bash "$ROOT/src/patch-split-os.sh" "$SRC" "${SPLIT_GROUPS[@]}"
+elif bash "$ROOT/src/patch-split-os.sh" "$SRC" --present > /dev/null 2>&1; then
+	echo "$SRC has the split -Os overrides in php.mk and $RC has no SPLIT_OS line"
+	echo "run src/patch-split-os.sh $SRC --revert first, or use a fresh php-wasm checkout"
+	exit 1
+fi
+
 if [ -n "$VM_KIND" ]; then
 	# php-src is cloned BY the build, so on a tree that has never been built there is nothing to
 	# regenerate yet. Checked before the docker run rather than after: mounting a missing path
