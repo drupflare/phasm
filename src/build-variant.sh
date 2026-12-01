@@ -186,6 +186,8 @@ grep -q 'ZEND_ALLOC=1' "$RC" && ABI="${ABI}-zendalloc"
 grep -q 'TAIL_CALL=1' "$RC" && ABI="${ABI}-tailcall"
 # CFW_VM_JSPI changes the patched yield's objects, so a JSPI tree is not relinked as a stub build
 grep -q 'JSPI=1' "$RC" && ABI="${ABI}-jspi"
+# the pcre2 cflags are read by configure, so a tree configured without -Os cannot be reused
+grep -q '^PCRE_OS=1' "$RC" && ABI="${ABI}-pcreos"
 ABI_STAMP="$SRC/.php-wasm-abi"
 WAS="$(cat "$ABI_STAMP" 2> /dev/null || echo wasm32)"
 if [ "$WAS" != "$ABI" ]; then
@@ -300,6 +302,16 @@ if grep -q 'TAIL_CALL=1' "$RC"; then
 		esac
 	done
 	echo "patched the TAILCALL gate to admit __wasm__: $GATE"
+fi
+
+# -Os on the bundled pcre2 cflags, marker-gated so every other rc sees no change. A tree patched
+# by an arm that carries the marker is refused by an arm that does not, as pib-run is below.
+if grep -q '^PCRE_OS=1' "$RC"; then
+	bash "$ROOT/src/patch-pcre-os.sh" "$SRC"
+elif bash "$ROOT/src/patch-pcre-os.sh" "$SRC" --verify > /dev/null 2>&1; then
+	echo "$SRC has the -Os pcre2 patch and $RC has no PCRE_OS=1 line"
+	echo "run src/patch-pcre-os.sh $SRC --revert first, or use a fresh php-wasm checkout"
+	exit 1
 fi
 
 if [ -n "$VM_KIND" ]; then
