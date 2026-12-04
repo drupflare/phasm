@@ -381,3 +381,9 @@ if grep -q 'STACK_POINTER=import' "$RC"; then
 	fi
 	node "$ROOT/src/import-stack-pointer.mjs" "${WASMS[0]}" "${GLUES[0]}" "${WASMS[0]}" "${GLUES[0]}"
 fi
+
+# the clock the wasm reads must move inside synchronous code, or a native wait on it never returns
+for GLUE in "$OUT"/php*-worker.mjs; do
+	node "$ROOT/src/patch-tick-clock.mjs" "$GLUE"
+	node "$ROOT/src/patch-tick-clock.mjs" --verify "$GLUE"
+done
