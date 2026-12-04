@@ -374,6 +374,20 @@ index, and patches the glue to supply it: **3.4%** against the same binary, with
 `STACK_POINTER=import`. Linking a real side module against the imported global has not been run yet
 (the calendar run was on the export arm), so do that before a release relies on loading one.
 
+## The clock moves on every read, or a native wait on it never returns
+
+Inside synchronous code the platform's `Date.now()` and `performance.now()` do not advance, so
+`usleep`, `sleep`, `time_nanosleep`, `time_sleep_until` and any PHP loop on `microtime()` spun to the
+300 s CPU ceiling on a deployed worker, while a local workerd (whose clock does advance) returned.
+`src/patch-tick-clock.mjs` runs after the link on every `php*-worker.mjs` and makes both clock imports
+add one microsecond per read to the real value, sharing the count, never returning less than they
+returned before, and restarting from the real clock when it moves. `usleep(25000)` still measures
+25 ms. It fails on a glue holding neither form, so a changed emscripten cannot silently put the
+spin back. `tools/test-tick-clock.mjs` runs the text half anywhere; with `PHASM_GLUE` and
+`PHASM_WASM` set it freezes the clock in a child process and checks each built-in spins on the stock
+glue and returns on the patched one (22 of 22 on paisley-park, 2026-12-04, against the pinned
+`php8.5` build). The elastic call arm's glue carries the same two anchors; its runtime was not run.
+
 ## Commands
 
 ```sh
