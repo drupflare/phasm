@@ -92,6 +92,10 @@ CONFIGURE_FLAGS+= --enable-mbstring --disable-mbregex
 # The park. src/ext/cfwpark is installed into php-src by src/build-variant.sh before configure runs.
 CONFIGURE_FLAGS+= --enable-cfwpark
 
+# The cfw MySQL PDO driver, installed the same way. It answers new PDO('mysql:...') through the host
+# bridge; ext/pdo itself is already compiled in and carries no driver without it.
+CONFIGURE_FLAGS+= --enable-pdo-cfwmysql
+
 # A growable table and an exported stack pointer, which together let a -sSIDE_MODULE extension link
 # into this binary at request time with no code generation anywhere.
 #
