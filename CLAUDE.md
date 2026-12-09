@@ -117,9 +117,11 @@ consumer's dead-module list while being the shipping interpreter.
 No rc includes another. Each is self-contained and describes itself as "X.rc plus Y" in prose only,
 so archiving one cannot break a sibling; verified before the renames rather than assumed.
 
-Four more are single-variable controls on `long64` that nothing cites -- `control84`, `bulkmem`,
-`impmem`, `zendalloc`. They were left alone deliberately: a single-variable control is cheap to
-re-add and expensive to lose if it turns out to be the baseline under a published number.
+Four more were single-variable controls on `long64` that were left alone deliberately: `control84`,
+`bulkmem`, `impmem`, `zendalloc`. **`control84` and `bulkmem` were archived 2026-12-09**, so only
+`impmem` and `zendalloc` remain in the push matrix. The consumer's `abi-arms.spec.ts`, its
+`ABI_ARMS` list and `scripts/measure/growth/glue.ts` still name `bulkmem` for the binaries already
+measured; they read prebuilt vendor arms and none rebuilds one, so the rename does not break them.
 
 ## The wasm64 arm is `.rc.pending`, and `.rc.pending` now means "dispatch-only" rather than "hidden"
 
