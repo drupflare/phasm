@@ -95,7 +95,8 @@ in_builder() {
 			-e PKG_CONFIG_PATH="$PKG_CONFIG_PATH_IN_BUILDER" \
 			-e EMCC_CFLAGS="$DEP_EMCC_CFLAGS" \
 			-e OUTER_UID="$(id -u)" \
-			-w "$workdir" emscripten-builder bash -lc "$*"
+			-e GIT_CONFIG_GLOBAL=/tmp/cfw-gitconfig \
+			-w "$workdir" emscripten-builder bash -lc "printf '[safe]\n\tdirectory = *\n' > /tmp/cfw-gitconfig; $*"
 	)
 }
 
@@ -276,10 +277,22 @@ if [ ! -d "$SRC" ]; then
 	exit 0
 fi
 
-if [ -d "$SRC/ext/vrzno" ]; then
-	echo "vrzno: already in ext/"
+vrzno_pinned() {
+	case "$(git -C "$SRC/ext/vrzno" rev-parse HEAD 2> /dev/null)" in
+		"$VRZNO_REF"*) return 0 ;;
+		*) return 1 ;;
+	esac
+}
+
+if [ -d "$SRC/ext/vrzno" ] && vrzno_pinned; then
+	echo "vrzno: already in ext/ at $VRZNO_REF"
 else
-	echo "vrzno: fetching c3aa3b9"
+	# php-wasm's make clones vrzno master first, and master ships a bundle the pinned emsdk's acorn rejects
+	if [ -d "$SRC/ext/vrzno" ]; then
+		echo "vrzno: ext/ holds another revision; moving it aside"
+		in_builder /src/third_party "mv php${PHP_VERSION}-src/ext/vrzno vrzno-unpinned-$(date +%s)"
+	fi
+	echo "vrzno: fetching $VRZNO_REF"
 	[ -d "$THIRD/vrzno" ] || git_clone_retry "$VRZNO_REPO" "$THIRD/vrzno"
 	git -C "$THIRD/vrzno" checkout --quiet "$VRZNO_REF"
 	# copied INSIDE the builder: php-src is created by the container, so its ext/ is not
