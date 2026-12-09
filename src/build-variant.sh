@@ -271,6 +271,30 @@ if grep -q -- '--enable-cfwpark' "$RC"; then
 	esac
 	echo "installed ext/cfwpark ($INSTALLED) and forced a reconfigure"
 fi
+# The cfw MySQL PDO driver, installed the way the park is above. Copied inside a container for the
+# same reason; configure reads its config.m4 only when the rc names --enable-pdo-cfwmysql.
+if grep -q -- '--enable-pdo-cfwmysql' "$RC"; then
+	[ -d "$PHP_SRC" ] || {
+		echo "no php-src at $PHP_SRC; php-src is cloned by the build, so build this variant"
+		echo "once with --enable-pdo-cfwmysql removed from the rc, then build again with it"
+		exit 1
+	}
+	docker run --rm -v "$PHP_SRC:/w" -v "$ROOT/src/ext/pdo_cfwmysql:/ext:ro" -w /w alpine:3 sh -c '
+		mkdir -p ext/pdo_cfwmysql
+		cp /ext/config.m4 /ext/pdo_cfwmysql.c /ext/php_pdo_cfwmysql.h /ext/cfwmysql_core.h ext/pdo_cfwmysql/
+	'
+	drop_configured "$PHP_SRC"
+	INSTALLED="$(docker run --rm -v "$PHP_SRC:/w" -w /w alpine:3 \
+		sh -c 'ls ext/pdo_cfwmysql 2>/dev/null | tr "\n" " "' || true)"
+	case "$INSTALLED" in
+		*cfwmysql_core.h*config.m4*pdo_cfwmysql.c*php_pdo_cfwmysql.h*) ;;
+		*)
+			echo "ext/pdo_cfwmysql did not install; it reads: $INSTALLED"
+			exit 1
+			;;
+	esac
+	echo "installed ext/pdo_cfwmysql ($INSTALLED) and forced a reconfigure"
+fi
 # Both halves of the TAILCALL gate that wasm32 fails. Patched INSIDE the container: php-src is
 # created there and is not host-writable on a Linux runner, which is the trap that broke two earlier
 # patch scripts. Keyed on the patched SHAPE rather than a marker, so a re-run is a no-op.
