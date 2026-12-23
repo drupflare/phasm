@@ -18,7 +18,7 @@
 		"test:pdo-cfwmysql": "bash tools/pdo-cfwmysql/run.sh"
 	},
 	"devDependencies": {
-		"binaryen": "132.0.0",
+		"binaryen": "134.0.0",
 		"husky": "^9.1.7",
 		"lint-staged": "^17.3.0",
 		"markdownlint-cli2": "^0.24.0",
