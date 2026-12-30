@@ -627,6 +627,38 @@ jobs:
             --repo '${{ github.repository }}' --json assets \
             --jq '"assets uploaded: \(.assets | length)"'
 
+      - name: Set up Bun for the Mirror
+        if: ${{ steps.existing.outputs.published != 'true' }}
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 'latest'
+
+      - name: Mirror the Consumed Interpreters to the CDN
+        if: ${{ steps.existing.outputs.published != 'true' }}
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          MIRROR_VARIANTS: long64
+          RELEASE_TAG: ${{ needs.plan.outputs.release_tag }}
+        run: |
+          set -euo pipefail
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::warning::no Cloudflare secrets, so $RELEASE_TAG has no CDN mirror"
+            exit 0
+          fi
+          shopt -s nullglob
+          for variant in $MIRROR_VARIANTS; do
+            for file in staged/dist/phasm-"$variant"-php*-worker.mjs*; do
+              case "$file" in
+                *.wasm) type=application/wasm ;;
+                *.mjs) type=text/javascript ;;
+                *) continue ;;
+              esac
+              bunx wrangler r2 object put "drupflare-cdn/interp/$RELEASE_TAG/${file##*/}" \
+                --file="$file" --content-type="$type" --remote
+            done
+          done
+
   notify:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -637,7 +669,7 @@ jobs:
       actions: read
 
     env:
-      CONSUMER_REPO: drupflare/worker
+      CONSUMER_REPO: drupflare/buildsmith
       CONSUMER_WORKFLOW: interpreter.yml
       CONSUMER_VARIANTS: long64
       DISPATCH_EVENT: phasm-interpreter-published
@@ -695,9 +727,7 @@ jobs:
               echo "::warning::repository_dispatch was refused; PHASM_TOKEN needs Contents: write"
               GH_TOKEN="$CONSUMER_TOKEN" gh workflow run "$CONSUMER_WORKFLOW" \
                 --repo "$CONSUMER_REPO" \
-                -f variant="$variant" \
-                -f php_version="$php_version" \
-                -f artifact_id="$artifact_id"
+                -f release="$RELEASE_TAG"
               echo "workflow_dispatch accepted: $variant php$php_version artifact $artifact_id"
             fi
             notified=$((notified + 1))
