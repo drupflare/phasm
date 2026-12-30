@@ -295,6 +295,49 @@ if grep -q -- '--enable-pdo-cfwmysql' "$RC"; then
 	esac
 	echo "installed ext/pdo_cfwmysql ($INSTALLED) and forced a reconfigure"
 fi
+# The cfw SQLite and PostgreSQL PDO drivers, installed the same way as the MySQL one above.
+if grep -q -- '--enable-pdo-cfwsqlite' "$RC"; then
+	[ -d "$PHP_SRC" ] || {
+		echo "no php-src at $PHP_SRC; build once without --enable-pdo-cfwsqlite, then again with it"
+		exit 1
+	}
+	docker run --rm -v "$PHP_SRC:/w" -v "$ROOT/src/ext/pdo_cfwsqlite:/ext:ro" -w /w alpine:3 sh -c '
+		mkdir -p ext/pdo_cfwsqlite
+		cp /ext/config.m4 /ext/pdo_cfwsqlite.c /ext/php_pdo_cfwsqlite.h /ext/cfwsqlite_core.h ext/pdo_cfwsqlite/
+	'
+	drop_configured "$PHP_SRC"
+	INSTALLED="$(docker run --rm -v "$PHP_SRC:/w" -w /w alpine:3 \
+		sh -c 'ls ext/pdo_cfwsqlite 2>/dev/null | tr "\n" " "' || true)"
+	case "$INSTALLED" in
+		*cfwsqlite_core.h*config.m4*pdo_cfwsqlite.c*php_pdo_cfwsqlite.h*) ;;
+		*)
+			echo "ext/pdo_cfwsqlite did not install; it reads: $INSTALLED"
+			exit 1
+			;;
+	esac
+	echo "installed ext/pdo_cfwsqlite ($INSTALLED) and forced a reconfigure"
+fi
+if grep -q -- '--enable-pdo-cfwpgsql' "$RC"; then
+	[ -d "$PHP_SRC" ] || {
+		echo "no php-src at $PHP_SRC; build once without --enable-pdo-cfwpgsql, then again with it"
+		exit 1
+	}
+	docker run --rm -v "$PHP_SRC:/w" -v "$ROOT/src/ext/pdo_cfwpgsql:/ext:ro" -w /w alpine:3 sh -c '
+		mkdir -p ext/pdo_cfwpgsql
+		cp /ext/config.m4 /ext/pdo_cfwpgsql.c /ext/php_pdo_cfwpgsql.h ext/pdo_cfwpgsql/
+	'
+	drop_configured "$PHP_SRC"
+	INSTALLED="$(docker run --rm -v "$PHP_SRC:/w" -w /w alpine:3 \
+		sh -c 'ls ext/pdo_cfwpgsql 2>/dev/null | tr "\n" " "' || true)"
+	case "$INSTALLED" in
+		*config.m4*pdo_cfwpgsql.c*php_pdo_cfwpgsql.h*) ;;
+		*)
+			echo "ext/pdo_cfwpgsql did not install; it reads: $INSTALLED"
+			exit 1
+			;;
+	esac
+	echo "installed ext/pdo_cfwpgsql ($INSTALLED) and forced a reconfigure"
+fi
 # Both halves of the TAILCALL gate that wasm32 fails. Patched INSIDE the container: php-src is
 # created there and is not host-writable on a Linux runner, which is the trap that broke two earlier
 # patch scripts. Keyed on the patched SHAPE rather than a marker, so a re-run is a no-op.

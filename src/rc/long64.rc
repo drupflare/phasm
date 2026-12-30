@@ -96,6 +96,11 @@ CONFIGURE_FLAGS+= --enable-cfwpark
 # bridge; ext/pdo itself is already compiled in and carries no driver without it.
 CONFIGURE_FLAGS+= --enable-pdo-cfwmysql
 
+# The sqlite and pgsql PDO drivers, installed the same way: they answer new PDO('sqlite:...') and
+# new PDO('pgsql:...') through the object and the worker's pg bridge. Only the modules named
+# pdo_sqlite and pdo_pgsql, so extension_loaded() and Composer's platform check see them.
+CONFIGURE_FLAGS+= --enable-pdo-cfwsqlite --enable-pdo-cfwpgsql
+
 # A growable table and an exported stack pointer, which together let a -sSIDE_MODULE extension link
 # into this binary at request time with no code generation anywhere.
 #
