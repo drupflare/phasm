@@ -338,6 +338,28 @@ if grep -q -- '--enable-pdo-cfwpgsql' "$RC"; then
 	esac
 	echo "installed ext/pdo_cfwpgsql ($INSTALLED) and forced a reconfigure"
 fi
+# The cfw link, installed the same way. Its MINIT copies must exist before disable_functions runs.
+if grep -q -- '--enable-cfwlink' "$RC"; then
+	[ -d "$PHP_SRC" ] || {
+		echo "no php-src at $PHP_SRC; build once without --enable-cfwlink, then again with it"
+		exit 1
+	}
+	docker run --rm -v "$PHP_SRC:/w" -v "$ROOT/src/ext/cfwlink:/ext:ro" -w /w alpine:3 sh -c '
+		mkdir -p ext/cfwlink
+		cp /ext/config.m4 /ext/cfwlink.c /ext/php_cfwlink.h ext/cfwlink/
+	'
+	drop_configured "$PHP_SRC"
+	INSTALLED="$(docker run --rm -v "$PHP_SRC:/w" -w /w alpine:3 \
+		sh -c 'ls ext/cfwlink 2>/dev/null | tr "\n" " "' || true)"
+	case "$INSTALLED" in
+		*cfwlink.c*config.m4*php_cfwlink.h*) ;;
+		*)
+			echo "ext/cfwlink did not install; it reads: $INSTALLED"
+			exit 1
+			;;
+	esac
+	echo "installed ext/cfwlink ($INSTALLED) and forced a reconfigure"
+fi
 # Both halves of the TAILCALL gate that wasm32 fails. Patched INSIDE the container: php-src is
 # created there and is not host-writable on a Linux runner, which is the trap that broke two earlier
 # patch scripts. Keyed on the patched SHAPE rather than a marker, so a re-run is a no-op.
