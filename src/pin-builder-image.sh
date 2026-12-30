@@ -47,13 +47,19 @@ command -v docker > /dev/null || {
 
 echo "pinning $PINNED"
 docker pull "$PINNED"
-docker tag "$PINNED" "${BUILDER_IMAGE}:${BUILDER_IMAGE_TAG}"
 
-# a tag carries no digest of its own, so this reads the digest back off the image the tag now
-# points at. Without it a pull that quietly no-oped would leave whatever :latest already was
-got="$(docker image inspect "${BUILDER_IMAGE}:${BUILDER_IMAGE_TAG}" --format '{{index .RepoDigests 0}}')"
-if [ "$got" != "$PINNED" ]; then
-	echo "::error::${BUILDER_IMAGE}:${BUILDER_IMAGE_TAG} is $got, not the pinned $PINNED" >&2
-	exit 1
-fi
-echo "${BUILDER_IMAGE}:${BUILDER_IMAGE_TAG} is $got"
+# emcc -v runs git in its own checkout, which root does not own. Where git refuses, emcc crashes,
+# configure reads "not GNU ld" and libtool silently drops -export-dynamic from the PHP link
+printf 'FROM %s\nRUN git config --system --add safe.directory /emsdk/upstream/emscripten\n' "$PINNED" \
+	| docker build -q -t "${BUILDER_IMAGE}:${BUILDER_IMAGE_TAG}" -
+
+version="$(docker run --rm "${BUILDER_IMAGE}:${BUILDER_IMAGE_TAG}" emcc -v 2>&1 || true)"
+case "$version" in
+	*'GNU ld'*) ;;
+	*)
+		echo "::error::emcc -v in ${BUILDER_IMAGE}:${BUILDER_IMAGE_TAG} does not report GNU ld:" >&2
+		echo "$version" >&2
+		exit 1
+		;;
+esac
+echo "${BUILDER_IMAGE}:${BUILDER_IMAGE_TAG} is $PINNED with the emscripten checkout trusted"

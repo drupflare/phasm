@@ -60,7 +60,7 @@ in the first 16 bytes means `MAIN_MODULE=0` did not take, and it says so.
 | `src/build-variant.sh`                           | `build-static.sh` once per named variant, using `src/rc/<variant>.rc`                                                               |
 | `src/rc/*.rc`                                    | extension and flag selection, one file per variant. Copied to `<checkout>/.php-wasm-rc`                                             |
 | `src/patch-vm-interrupt.sh`                      | patches `zend_interrupt_function` to export `zend_wasm_slice_arm` / `_mask` / `_stat`, making a slice boundary possible             |
-| `src/pin-builder-image.sh`                       | pulls the builder image **by digest** and tags it locally, so `docker compose` cannot resolve a different `:latest`                 |
+| `src/pin-builder-image.sh`                       | pulls the builder image **by digest**, trusts its emscripten checkout for git, and tags it as the `:latest` `docker compose` uses   |
 | `src/inspect-build.sh`                           | reports what a produced build actually contains, and asserts the parts that can be asserted                                         |
 | `src/probes/jspi-probe.c`, `sjlj-jspi-probe.c`   | the C probes that proved a JSPI-suspended wasm stack survives an invocation boundary                                                |
 | `src/build-jspi-probe.sh`, `build-sjlj-probe.sh` | link those probes                                                                                                                   |
