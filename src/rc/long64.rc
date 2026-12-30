@@ -101,6 +101,10 @@ CONFIGURE_FLAGS+= --enable-pdo-cfwmysql
 # pdo_sqlite and pdo_pgsql, so extension_loaded() and Composer's platform check see them.
 CONFIGURE_FLAGS+= --enable-pdo-cfwsqlite --enable-pdo-cfwpgsql
 
+# The link: JavaScript reads PHP string bytes in place and writes into fresh strings, and the preg_*
+# results come from match offsets. MINIT keeps cfw_orig_* copies of the functions it replaces.
+CONFIGURE_FLAGS+= --enable-cfwlink
+
 # A growable table and an exported stack pointer, which together let a -sSIDE_MODULE extension link
 # into this binary at request time with no code generation anywhere.
 #
